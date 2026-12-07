@@ -38,7 +38,9 @@ No necesitas instalar Node.js ni bases de datos. La aplicación funciona de mane
   - **100 preguntas** seleccionadas con la distribución proporcional exacta del blueprint.
   - Temporizador con cuenta regresiva de **120 minutos**.
   - **Navegador de 100 preguntas** con estados (Respondida, Marcada para revisión, Pendiente).
-  - **Puntaje escalado oficial de Cisco (300 a 1000)** con nota mínima de aprobación en **825 puntos**.
+  - **Calificación estilo Boson ExSim-Max:** porcentaje 1:1 de aciertos, sin crédito parcial (múltiple respuesta y drag & drop se aciertan completos) y meta de **≥ 85%**. También se muestra un estimado en la escala de Cisco (300 a 1000), donde 85% ≈ 825, la cifra de corte comúnmente citada (Cisco no publica el puntaje mínimo oficial).
+  - **Examen personalizado:** elige dominios, número de preguntas, origen (todas / no vistas / falladas) y si lleva tiempo límite.
+  - **Revisión filtrada:** todas, incorrectas, marcadas o sin responder, con tu respuesta junto a la correcta.
   - Reporte de diagnóstico por dominio y modo de revisión con respuestas explicadas.
 
 ### 4. 🧮 Subnetting Dojo (Speed Drill)

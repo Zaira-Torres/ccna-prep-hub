@@ -32,7 +32,14 @@
 
   /* ---------------- Storage ---------------- */
   const KEY = "ccna-hub-v1";
-  const blank = () => ({ attempts: {}, exams: [], activity: {}, subnet: { attempts: 0, correct: 0, best: 0, history: [] }, session: null });
+  const blank = () => ({ attempts: {}, exams: [], activity: {}, subnet: { attempts: 0, correct: 0, best: 0, history: [] }, session: null, cli: { done: {} }, cards: {}, examDate: null });
+
+  /** Count one unit of study activity for today's heatmap (used by labs and flashcards). */
+  App.bumpActivity = (n = 1) => {
+    const t = App.today();
+    App.state.activity[t] = (App.state.activity[t] || 0) + n;
+    App.save();
+  };
 
   App.state = (() => {
     try {
@@ -168,7 +175,20 @@
     return n;
   };
 
-  App.scaled = (pct) => Math.round(300 + 700 * pct);
+  /**
+   * Scoring reference (Boson ExSim-Max style): the primary result is a 1:1 percentage of
+   * correct answers, all-or-nothing per question (no partial credit on multi-answer or
+   * drag & drop), and the readiness target is >= 85% on exams you have not seen before.
+   * For familiarity we also show an estimated Cisco 300-1000 score, anchored so that the
+   * commonly cited 825 cut equals that same 85% (0% → 300, 85% → 825, 100% → 1000).
+   * Cisco does not publish its official cut score.
+   */
+  App.PASS_PCT = 0.85;
+  App.scaled = (pct) => {
+    const p = Math.max(0, Math.min(1, pct));
+    const P = App.PASS_PCT;
+    return Math.round(p <= P ? 300 + (525 * p) / P : 825 + (175 * (p - P)) / (1 - P));
+  };
 
   /* ---------------- Selection helpers ---------------- */
   App.shuffle = (arr) => {
@@ -306,6 +326,12 @@
     sparkles: '<path d="M12 3l1.8 4.7L18.5 9.5 13.8 11.3 12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3Z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z"/>',
     play: '<path d="M6 4l14 8-14 8V4Z"/>',
     brain: '<path d="M9.5 2A2.5 2.5 0 0 0 7 4.5v.3A3 3 0 0 0 4.5 9a3 3 0 0 0 0 5.6A3 3 0 0 0 7 19.2v.3A2.5 2.5 0 0 0 12 19.5V4.5A2.5 2.5 0 0 0 9.5 2Z"/><path d="M14.5 2A2.5 2.5 0 0 1 17 4.5v.3A3 3 0 0 1 19.5 9a3 3 0 0 1 0 5.6 3 3 0 0 1-2.5 4.6v.3a2.5 2.5 0 0 1-5 0"/>',
+    terminal: '<rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="m6 9 3 3-3 3M12 15h6"/>',
+    cards: '<rect x="2" y="6" width="14" height="16" rx="2"/><path d="M6 2h12a2 2 0 0 1 2 2v14"/>',
+    calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+    refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+    lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
   };
   App.icon = (name, extra = "") =>
     `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${extra}>${P[name] || ""}</svg>`;

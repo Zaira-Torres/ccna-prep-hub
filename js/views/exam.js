@@ -1,7 +1,8 @@
 /* ==========================================================================
    CCNA Prep Hub - View: Exam (Pearson VUE Simulation)
    120 min countdown, 100 blueprint-weighted questions, question grid navigator,
-   flag for review, Cisco scaled scoring (300-1000, 825 passing mark), domain breakdown.
+   flag for review, Boson-style scoring (1:1 %, no partial credit, 85% target) with an
+   estimated Cisco 300-1000 score, custom exam builder, filtered review, history.
    ========================================================================== */
 (function () {
   "use strict";
@@ -18,13 +19,37 @@
     let examFinished = false;
     let examResult = null;
     let reviewMode = false;
+    let startedAt = 0;
 
-    function startExam(count = 100) {
-      questions = App.pickWeighted(App.questions, Math.min(count, App.questions.length));
+    /* Custom exam builder (Boson-style "custom exam"): domains, size, question source, timer. */
+    const cfg = { domains: new Set(App.DOMAINS.map((d) => d.id)), count: 100, source: "all", timed: true };
+    let reviewFilter = "all"; // all | wrong | flagged | blank
+    let isFull = true;
+    let isCustom = false;
+    let timedRun = true;
+
+    function poolFor(c) {
+      let pool = App.questions.filter((q) => c.domains.has(q.domain));
+      const at = App.state.attempts;
+      if (c.source === "unseen") pool = pool.filter((q) => !at[q.id]);
+      else if (c.source === "wrong") pool = pool.filter((q) => at[q.id] && at[q.id].everWrong);
+      return pool;
+    }
+
+    function startExam(count = 100, c = null) {
+      const conf = c || { domains: new Set(App.DOMAINS.map((d) => d.id)), count, source: "all", timed: true };
+      isFull = !c && count === 100;
+      isCustom = !!c;
+      timedRun = conf.timed;
+      const pool = poolFor(conf);
+      if (!pool.length) return App.toast("No hay preguntas que cumplan con esos filtros.");
+      questions = App.pickWeighted(pool, Math.min(conf.count, pool.length));
       userAnswers = {};
       flagged = new Set();
       currentIndex = 0;
+      reviewFilter = "all";
       timeLeft = Math.round((App.EXAM.minutes * 60 * questions.length) / 100);
+      startedAt = Date.now();
       examActive = true;
       examFinished = false;
       examResult = null;
@@ -32,8 +57,12 @@
 
       if (timerId) clearInterval(timerId);
       timerId = setInterval(() => {
-        timeLeft--;
         const el = App.$("#examTimer");
+        if (!timedRun) {
+          if (el) el.innerHTML = `${App.icon("clock")} ${App.fmtTime(Math.round((Date.now() - startedAt) / 1000))}`;
+          return;
+        }
+        timeLeft--;
         if (el) {
           el.innerHTML = `${App.icon("clock")} ${App.fmtTime(timeLeft)}`;
           if (timeLeft <= 300) el.classList.add("low");
@@ -62,48 +91,111 @@
             <div class="card-title">
               <h3>${App.icon("exam")} Condiciones del Examen</h3>
             </div>
-            <ul style="padding-left: 20px; line-height: 1.8; color: var(--text-1); margin-bottom: 24px;">
+            <ul style="padding-left: 20px; line-height: 1.8; color: var(--text-1); margin-bottom: 18px;">
               <li><b>100 preguntas</b> seleccionadas por ponderación oficial del blueprint.</li>
               <li><b>120 minutos</b> de tiempo límite sin pausas.</li>
-              <li>Puntaje escalado oficial de Cisco: de <b>300 a 1000 puntos</b>.</li>
-              <li>Puntaje mínimo de aprobación: <b>825 puntos (~82.5%)</b>.</li>
-              <li>Incluye preguntas de opción múltiple y arrastrar/soltar (Drag & Drop).</li>
-              <li>Puedes marcar preguntas con bandera (Flag) para revisarlas antes de entregar.</li>
+              <li>Opción múltiple y arrastrar/soltar. Puedes marcar preguntas con bandera para revisarlas.</li>
             </ul>
 
-            <div class="row" style="gap: 14px;">
+            <div class="score-method">
+              <strong>${App.icon("target")} Cómo se califica (referencia Boson ExSim-Max)</strong>
+              <ul>
+                <li><b>Porcentaje 1:1</b> de preguntas correctas.</li>
+                <li><b>Sin crédito parcial:</b> en múltiple respuesta y drag &amp; drop debes acertar todo.</li>
+                <li><b>Meta: ≥ 85%</b> en exámenes que no hayas visto antes.</li>
+                <li>Mostramos también un <b>estimado en escala Cisco 300–1000</b>, donde 85% ≈ 825 (la cifra de corte comúnmente citada; Cisco no publica la oficial).</li>
+              </ul>
+            </div>
+
+            <div class="row" style="gap: 14px; margin-top: 20px;">
               <button class="btn btn-primary btn-lg" id="btnStartFull">
-                ${App.icon("play")} Iniciar Examen Completo (100 preguntas)
+                ${App.icon("play")} Examen completo (100 · 120 min)
               </button>
               <button class="btn btn-lg" id="btnStartQuick">
-                Modo Express (30 preguntas &bull; 36 min)
+                Express (30 · 36 min)
               </button>
             </div>
           </div>
 
-          <div class="card">
-            <div class="card-title">
-              <h3>${App.icon("layers")} Distribución por Dominio</h3>
-            </div>
-            <div class="stack" style="gap: 12px;">
-              ${App.DOMAINS.map(
-                (d) => `
-                <div class="row-between" style="padding: 10px 12px; border-radius: 10px; background: rgba(148, 178, 255, 0.04);">
-                  <div class="row" style="gap: 10px;">
-                    <span class="dot" style="--c: ${d.color}; width: 10px; height: 10px; border-radius: 3px;"></span>
-                    <strong style="font-size: 0.9rem;">${App.esc(d.name)}</strong>
-                  </div>
-                  <span class="pill domain" style="--c: ${d.color};">${Math.round(d.weight * 100)}%</span>
-                </div>
-              `
-              ).join("")}
-            </div>
-          </div>
+          <div class="card" id="builderCard"></div>
         </div>
+        ${renderHistory()}
       `;
 
       App.$("#btnStartFull").addEventListener("click", () => startExam(100));
       App.$("#btnStartQuick").addEventListener("click", () => startExam(30));
+      paintBuilder();
+    }
+
+    function paintBuilder() {
+      const el = App.$("#builderCard", host);
+      if (!el) return;
+      const avail = poolFor(cfg).length;
+      const n = Math.min(cfg.count, avail);
+      const mins = Math.round((App.EXAM.minutes * n) / 100);
+      el.innerHTML = `
+        <div class="card-title">
+          <h3>${App.icon("sparkles")} Examen personalizado</h3>
+          <span class="small muted">${avail} preguntas disponibles</span>
+        </div>
+        <div class="builder-label">Dominios</div>
+        <div class="row" style="gap: 8px; margin-bottom: 16px;">
+          ${App.DOMAINS.map((d) => `<button class="chip ${cfg.domains.has(d.id) ? "active" : ""}" data-dom="${d.id}" style="--c:${d.color}"><span class="dot"></span>${App.esc(d.es || d.name)} <span class="muted" style="font-weight:600">${Math.round(d.weight * 100)}%</span></button>`).join("")}
+        </div>
+        <div class="builder-label">Número de preguntas</div>
+        <div class="segmented" style="margin-bottom: 16px;">
+          ${[10, 30, 50, 100].map((c) => `<button class="${cfg.count === c ? "active" : ""}" data-count="${c}">${c}</button>`).join("")}
+        </div>
+        <div class="builder-label">Origen de las preguntas</div>
+        <div class="segmented" style="margin-bottom: 16px;">
+          ${[["all", "Todas"], ["unseen", "No vistas"], ["wrong", "Falladas alguna vez"]].map(([k, t]) => `<button class="${cfg.source === k ? "active" : ""}" data-src="${k}">${t}</button>`).join("")}
+        </div>
+        <label class="row" style="gap: 10px; cursor: pointer; margin-bottom: 18px;">
+          <input type="checkbox" id="cfgTimed" ${cfg.timed ? "checked" : ""} style="width:18px;height:18px;accent-color:var(--accent)">
+          <span>Con tiempo límite ${cfg.timed ? `<b>(${mins} min)</b>` : `<span class="muted">(cronómetro libre)</span>`}</span>
+        </label>
+        <button class="btn btn-primary" id="btnStartCustom" ${n ? "" : "disabled"} style="width: 100%;">
+          ${App.icon("play")} Iniciar examen personalizado (${n} preguntas)
+        </button>`;
+      App.$$("[data-dom]", el).forEach((b) => b.addEventListener("click", () => {
+        const id = b.dataset.dom;
+        if (cfg.domains.has(id)) { if (cfg.domains.size > 1) cfg.domains.delete(id); }
+        else cfg.domains.add(id);
+        paintBuilder();
+      }));
+      App.$$("[data-count]", el).forEach((b) => b.addEventListener("click", () => { cfg.count = +b.dataset.count; paintBuilder(); }));
+      App.$$("[data-src]", el).forEach((b) => b.addEventListener("click", () => { cfg.source = b.dataset.src; paintBuilder(); }));
+      App.$("#cfgTimed", el).addEventListener("change", (e) => { cfg.timed = e.target.checked; paintBuilder(); });
+      App.$("#btnStartCustom", el).addEventListener("click", () => startExam(cfg.count, { ...cfg, domains: new Set(cfg.domains) }));
+    }
+
+    function renderHistory() {
+      const ex = App.state.exams.slice(-8).reverse();
+      if (!ex.length) return "";
+      return `
+        <div class="card" style="max-width: 1040px; margin: 22px auto 0;">
+          <div class="card-title">
+            <h3>${App.icon("trophy")} Historial de simulacros</h3>
+            <span class="small muted">Meta: ≥ ${Math.round(App.PASS_PCT * 100)}% de aciertos</span>
+          </div>
+          <table class="table">
+            <thead><tr><th>Fecha</th><th>Tipo</th><th>Aciertos</th><th>%</th><th>Escala Cisco (est.)</th><th>Resultado</th></tr></thead>
+            <tbody>
+              ${ex.map((e) => {
+                const pct = e.total ? e.correct / e.total : 0;
+                const ok = pct >= App.PASS_PCT;
+                return `<tr>
+                  <td>${App.fmtDate(e.date)}</td>
+                  <td>${e.custom ? "Personalizado" : e.total >= 100 ? "Completo" : "Express"}</td>
+                  <td class="mono">${e.correct}/${e.total}</td>
+                  <td class="mono"><b>${Math.round(pct * 100)}%</b></td>
+                  <td class="mono">${App.scaled(pct)}</td>
+                  <td><span class="pill ${ok ? "success" : "danger"}">${ok ? "Meta alcanzada" : "Por debajo"}</span></td>
+                </tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>`;
     }
 
     function renderExamUI() {
@@ -124,12 +216,12 @@
               </div>
 
               <div class="row">
-                <div class="timer ${timeLeft <= 300 ? "low" : ""}" id="examTimer">
-                  ${App.icon("clock")} ${App.fmtTime(timeLeft)}
-                </div>
-                <button class="btn btn-sm ${isFlagged ? "is-on" : ""}" id="btnExamFlag">
+                ${reviewMode ? "" : `<div class="timer ${timedRun && timeLeft <= 300 ? "low" : ""}" id="examTimer">
+                  ${App.icon("clock")} ${App.fmtTime(timedRun ? timeLeft : Math.round((Date.now() - startedAt) / 1000))}
+                </div>`}
+                ${reviewMode ? "" : `<button class="btn btn-sm ${isFlagged ? "is-on" : ""}" id="btnExamFlag">
                   ${App.icon("flag")} ${isFlagged ? "Marcada" : "Marcar para revisión"}
-                </button>
+                </button>`}
               </div>
             </div>
 
@@ -170,27 +262,32 @@
                 <div class="feedback ${isQuestionCorrect(q) ? "ok" : "bad"}">
                   <h4>
                     ${isQuestionCorrect(q) ? App.icon("check") : App.icon("x")}
-                    ${isQuestionCorrect(q) ? "Respuesta Correcta" : "Respuesta Incorrecta"}
+                    ${isQuestionCorrect(q) ? "Respuesta correcta" : isQuestionAnswered(q) ? "Respuesta incorrecta" : "Sin responder"}
                   </h4>
+                  ${q.type !== "drag-drop" ? `
+                  <div class="answer-compare">
+                    <span>Tu respuesta: <b>${userAnswers[q.id] && userAnswers[q.id].size ? [...userAnswers[q.id]].sort().join(", ") : "—"}</b></span>
+                    <span>Correcta: <b style="color: var(--success);">${(q.answer || []).join(", ")}</b></span>
+                    ${App.isMulti(q) && !isQuestionCorrect(q) && isQuestionAnswered(q) ? `<span class="muted">Sin crédito parcial: había que acertar las ${q.answer.length}.</span>` : ""}
+                  </div>` : (!isQuestionCorrect(q) ? `<div class="answer-compare"><span class="muted">Sin crédito parcial: todos los pares deben coincidir.</span></div>` : "")}
                   <p>${App.richText(q.explanation || "Sin explicación registrada.")}</p>
-                  ${!isQuestionCorrect(q) && q.answer && q.answer.length ? `<div style="margin-top: 8px; font-weight: 700; color: var(--success);">Respuesta oficial: ${q.answer.join(", ")}</div>` : ""}
                 </div>
               `
                   : ""
               }
 
               <div class="q-actions">
-                <button class="btn" id="btnExamPrev" ${currentIndex === 0 ? "disabled" : ""}>
+                <button class="btn" id="btnExamPrev" ${(reviewMode ? nextVisible(-1) == null : currentIndex === 0) ? "disabled" : ""}>
                   ${App.icon("arrowL")} Anterior
                 </button>
 
                 <div class="row">
                   ${
-                    currentIndex < questions.length - 1
+                    reviewMode
+                      ? (nextVisible(1) != null ? `<button class="btn btn-primary" id="btnExamNext">Siguiente ${App.icon("arrowR")}</button>` : "")
+                      : currentIndex < questions.length - 1
                       ? `<button class="btn btn-primary" id="btnExamNext">Siguiente ${App.icon("arrowR")}</button>`
-                      : !reviewMode
-                      ? `<button class="btn btn-primary" id="btnExamFinish">Finalizar y Calificar Examen</button>`
-                      : ""
+                      : `<button class="btn btn-primary" id="btnExamFinish">Finalizar y Calificar Examen</button>`
                   }
                 </div>
               </div>
@@ -204,9 +301,15 @@
               <span class="small muted">${Object.keys(userAnswers).length}/${questions.length}</span>
             </div>
 
+            ${reviewMode ? `
+            <div class="row" style="gap: 6px; margin-bottom: 12px;">
+              ${[["all", "Todas", questions.length], ["wrong", "Incorrectas", questions.filter((x) => !isQuestionCorrect(x)).length], ["flagged", "Marcadas", flagged.size], ["blank", "Sin responder", questions.filter((x) => !isQuestionAnswered(x)).length]]
+                .map(([k, t, c]) => `<button class="chip ${reviewFilter === k ? "active" : ""}" data-rf="${k}" style="padding:5px 10px;font-size:.76rem">${t} (${c})</button>`).join("")}
+            </div>` : ""}
             <div class="nav-grid">
               ${questions
                 .map((item, idx) => {
+                  if (reviewMode && !matchesFilter(item)) return "";
                   let cls = "nav-cell";
                   if (idx === currentIndex) cls += " current";
                   if (reviewMode) {
@@ -345,6 +448,19 @@
       `;
     }
 
+    function matchesFilter(q) {
+      if (reviewFilter === "wrong") return !isQuestionCorrect(q);
+      if (reviewFilter === "flagged") return flagged.has(q.id);
+      if (reviewFilter === "blank") return !isQuestionAnswered(q);
+      return true;
+    }
+
+    /** Next/previous question index that matches the review filter (null if none). */
+    function nextVisible(dir) {
+      for (let i = currentIndex + dir; i >= 0 && i < questions.length; i += dir) if (matchesFilter(questions[i])) return i;
+      return null;
+    }
+
     function isQuestionAnswered(q) {
       const a = userAnswers[q.id];
       if (!a) return false;
@@ -418,8 +534,9 @@
       const btnPrev = App.$("#btnExamPrev", host);
       if (btnPrev) {
         btnPrev.addEventListener("click", () => {
-          if (currentIndex > 0) {
-            currentIndex--;
+          const i = reviewMode ? nextVisible(-1) : currentIndex - 1;
+          if (i != null && i >= 0) {
+            currentIndex = i;
             renderExamUI();
           }
         });
@@ -428,12 +545,25 @@
       const btnNext = App.$("#btnExamNext", host);
       if (btnNext) {
         btnNext.addEventListener("click", () => {
-          if (currentIndex < questions.length - 1) {
-            currentIndex++;
+          const i = reviewMode ? nextVisible(1) : currentIndex + 1;
+          if (i != null && i < questions.length) {
+            currentIndex = i;
             renderExamUI();
           }
         });
       }
+
+      // Review filters
+      App.$$("[data-rf]", host).forEach((b) =>
+        b.addEventListener("click", () => {
+          reviewFilter = b.dataset.rf;
+          if (!matchesFilter(questions[currentIndex])) {
+            const first = questions.findIndex(matchesFilter);
+            if (first >= 0) currentIndex = first;
+          }
+          renderExamUI();
+        })
+      );
 
       // Finish / End
       const btnFinish = App.$("#btnExamFinish", host);
@@ -476,8 +606,8 @@
       const total = questions.length;
       const pct = total ? correctCount / total : 0;
       const scaledScore = App.scaled(pct);
-      const passed = scaledScore >= App.EXAM.passScaled;
-      const timeSpent = (App.EXAM.minutes * 60) - Math.max(0, timeLeft);
+      const passed = pct >= App.PASS_PCT;
+      const timeSpent = Math.round((Date.now() - startedAt) / 1000);
 
       examResult = {
         date: Date.now(),
@@ -487,6 +617,7 @@
         passed,
         timeSpent,
         domainBreakdown,
+        custom: isCustom,
       };
 
       App.state.exams.push(examResult);
@@ -496,19 +627,26 @@
 
     function renderResultScreen() {
       const res = examResult;
+      const goal = Math.round(App.PASS_PCT * 100);
+      const pctNum = Math.round((res.correct / res.total) * 100);
+      const passed = res.correct / res.total >= App.PASS_PCT;
+      const missing = Math.max(0, Math.ceil(App.PASS_PCT * res.total) - res.correct);
       host.innerHTML = `
         <div class="page-head">
           <div>
-            <div class="eyebrow">Reporte de Calificación Oficial</div>
+            <div class="eyebrow">Reporte de calificación</div>
             <h1>Resultado del Simulacro CCNA</h1>
-            <p>Evaluación generada con el modelo de puntuación escalada Pearson VUE / Cisco.</p>
+            <p>Calificado como Boson ExSim-Max: porcentaje 1:1 de aciertos, sin crédito parcial, meta ≥ ${Math.round(App.PASS_PCT * 100)}%.</p>
           </div>
           <div class="row">
-            <button class="btn btn-primary" id="btnReviewAll">
-              ${App.icon("search")} Revisar Preguntas con Explicaciones
+            <button class="btn btn-primary" id="btnReviewWrong">
+              ${App.icon("x")} Revisar incorrectas (${res.total - res.correct})
             </button>
-            <button class="btn" onclick="App.go('dashboard')">
-              Volver al Dashboard
+            <button class="btn" id="btnReviewAll">
+              ${App.icon("search")} Revisar todas
+            </button>
+            <button class="btn btn-ghost" id="btnNewExam">
+              ${App.icon("refresh")} Nuevo examen
             </button>
           </div>
         </div>
@@ -516,28 +654,30 @@
         <!-- Hero score -->
         <div class="card score-hero" style="margin-bottom: 24px;">
           <div class="ring" style="width: 190px; height: 190px;">
-            ${App.ring(Math.round((res.correct / res.total) * 100), 190, 14, res.passed ? "var(--success)" : "var(--danger)")}
+            ${App.ring(pctNum, 190, 14, passed ? "var(--success)" : "var(--danger)")}
             <div class="ring-label">
-              <strong>${res.score}</strong>
-              <span>de 1000</span>
+              <strong>${pctNum}%</strong>
+              <span>aciertos</span>
             </div>
           </div>
           <div>
-            <div class="verdict ${res.passed ? "pass" : "fail"}">
-              ${res.passed ? "¡APROBADO! PASS" : "NO APROBADO &bull; FAIL"}
+            <div class="verdict ${passed ? "pass" : "fail"}">
+              ${passed ? "¡APROBADO! PASS" : "NO APROBADO &bull; FAIL"}
             </div>
             <p style="margin-top: 6px; font-size: 1.05rem; color: var(--text-1);">
               ${
-                res.passed
-                  ? "¡Excelente trabajo! Has superado la puntuación mínima oficial requerida (825 / 1000)."
-                  : "Estuviste cerca. La certificación oficial CCNA requiere al menos 825 puntos para aprobar. Revisa las áreas débiles a continuación."
+                passed
+                  ? `¡Excelente! Alcanzaste la meta de ${goal}% de aciertos que se usa como referencia con Boson.`
+                  : `Te faltan <b>${missing}</b> pregunta${missing === 1 ? "" : "s"} correcta${missing === 1 ? "" : "s"} para llegar al ${goal}%. Revisa las áreas débiles a continuación.`
               }
             </p>
             <div class="row" style="margin-top: 14px; gap: 12px;">
-              <span class="pill ${res.passed ? "success" : "danger"}">Puntaje Mínimo: 825</span>
-              <span class="pill">Aciertos: ${res.correct} / ${res.total} (${Math.round((res.correct / res.total) * 100)}%)</span>
-              <span class="pill">Tiempo empleado: ${App.fmtTime(res.timeSpent)}</span>
+              <span class="pill ${passed ? "success" : "danger"}">Meta: ≥ ${goal}%</span>
+              <span class="pill">Aciertos: ${res.correct} / ${res.total}</span>
+              <span class="pill">Escala Cisco (estimada): ${App.scaled(res.correct / res.total)} / 1000</span>
+              <span class="pill">Tiempo: ${App.fmtTime(res.timeSpent)}</span>
             </div>
+            <p class="small muted" style="margin-top: 10px;">La escala 300–1000 es solo una referencia: Cisco no publica su puntaje mínimo y escala cada pregunta según su dificultad. 825 es la cifra comúnmente citada.</p>
           </div>
         </div>
 
@@ -576,11 +716,17 @@
 
       App.animateRings(host);
 
-      App.$("#btnReviewAll").addEventListener("click", () => {
+      const openReview = (f) => {
         reviewMode = true;
-        currentIndex = 0;
+        reviewFilter = f;
+        const first = questions.findIndex(matchesFilter);
+        if (first < 0) { reviewFilter = "all"; currentIndex = 0; }
+        else currentIndex = first;
         renderExamUI();
-      });
+      };
+      App.$("#btnReviewAll").addEventListener("click", () => openReview("all"));
+      App.$("#btnReviewWrong").addEventListener("click", () => openReview("wrong"));
+      App.$("#btnNewExam").addEventListener("click", () => { reviewMode = false; renderStartScreen(); });
     }
 
     App.cleanup = () => {
